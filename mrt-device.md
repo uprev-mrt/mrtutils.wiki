@@ -7,29 +7,12 @@ The mrt-device tool allows user to create driver code from device description fi
 ### Step 1: Define device:
 Devices are defined with a YAML file. 
 
-To generate a blank template:
+To generate a blank template to start from:
 ```bash
 mrt-device -t /path/to/file.yml
 ```
 
-The descriptor file contains device information such as part numbers, links to datashees, and other relevant information. It also contains definitions of registers and data structures on the device. The entities in the definition are:
-
-* **registers** : These are individualy addressable memory registers on the device. each register can have the folowing attributes:
-    * **addr**: register address on device
-    * **type**: register type, (default is uin8_t)
-    * **perm**: premissions on register R for read, W for write
-    * **desc**: description of register. used for code documentation 
-    * **default**: default value of the register
-
-* **fields** : these are data fields contained in registers. They are grouped by register and they contain the following attributes:
-    * **mask** : this specifies the mask for the field. This is used to mask and shift data to match the field. 
-    * **vals** : this is a list of possible values and their descriptions for the field. 
-
-> If a field is defined with a single bit mask, and no values, it is interpretted as a 'flag'. Flag fields have macros generated for setting, clearing, and checking them.
-
-
-
-Then fill out the template. example from [hts221 driver](https://github.com/uprev-mrt/device-hts221):
+example from [hts221 driver](https://github.com/uprev-mrt/device-hts221):
 ```yml
 ---
 name: HTS221
@@ -44,6 +27,11 @@ digikey_pn: 497-15382-1-ND
 prefix: HTS
 bus: I2C
 i2c_addr: 0xBE
+
+
+###########################################################################################################
+#                                   Registers                                                             #
+###########################################################################################################
 
 registers:
   - WHO_AM_I:     { addr: 0x0F , type: uint8_t, perm: R, desc:  Id Register, default: 0xBC}                
@@ -65,21 +53,78 @@ registers:
   - T0_OUT:       { addr: 0x3C , type: int16_t, perm: R, desc: Calibration data}
   - T1_OUT:       { addr: 0x3E , type: int16_t, perm: R, desc: Calibration data}
 
+###########################################################################################################
+#                                   FIELDS                                                                #
+###########################################################################################################
 fields:
-    - STATUS: 
-        - TEMP_READY: { mask: 0x01, desc: indicates that a temperature reading is ready }
-        - HUM_READY: { mask: 0x02, desc: indicates that a humidity reading is ready }
+  - STATUS:
+    - TEMP_READY: { mask: 0x01, desc: indicates that a temperature reading is ready }
+    - HUM_READY: { mask: 0x02, desc: indicates that a humidity reading is ready }
 
-    - CTRL1:
-        - ODR:
-            mask: 0x07
-            vals:
-            - ONESHOT: { val: 0, desc: readings must be requested}
-            - 1HZ: { val: 1, desc: 1 hz sampling}
-            - 7HZ: { val: 2, desc: 7 hz sampling}
-            - 12_5HZ: { val: 3, desc: 12.5 hz sampling}
+  - CTRL1:
+    - PD: {mask: 0x80, desc: power down mode}
+    - BDU: {mask: 0x04, desc: Block Data update. Prevents update until LSB of data is read}
+    - ODR:
+        mask: 0x03
+        desc: Selects the Output rate for the sensor data
+        vals:
+          - ONESHOT: { val: 0, desc: readings must be requested}
+          - 1HZ: { val: 1, desc: 1 hz sampling}
+          - 7HZ: { val: 2, desc: 7 hz sampling}
+          - 12_5HZ: { val: 3, desc: 12.5 hz sampling}
+  
+  - CTRL2:
+    - BOOT: {mask: 0x80, desc: Reboot memory content}
+    - HEATER: {mask: 0x02, desc: Enable intenal heating element}
+    - ONESHOT: {mask: 0x01, desc: Start conversion for new data}
+  
+  - TEMP_OUT: 
+    - TEMP_OUT: {mask: 0xFFFF, desc: Current ADC reading for temperature sensor}
+
+  - HUMIDITY_OUT:
+    - HUM_OUT: {mask: 0xFFFF, desc: Current ADC reading for humidity sensor}
+
+###########################################################################################################
+#                                   Preset Configs                                                        #
+###########################################################################################################
+configs:
+  - auto_1hz: 
+      desc: Sets device to update every second
+      registers:
+        - CTRL2: {BOOT: 1, delay: 20} #20 ms delay after register write
+        - CTRL1: { ODR: 1HZ, BDU: 1}
 
 
+
+```
+
+
+The descriptor file contains device information such as part numbers, links to datashees, and other relevant information. It also contains definitions of registers and data structures on the device. The entities in the definition are:
+
+* **registers** : These are individualy addressable memory registers on the device. each register can have the folowing attributes:
+    * **addr**: register address on device
+    * **type**: register type, (default is uin8_t)
+    * **perm**: premissions on register R for read, W for write
+    * **desc**: description of register. used for code documentation 
+    * **default**: default value of the register
+
+* **fields** : these are data fields contained in registers. They are grouped by register and they contain the following attributes:
+    * **mask** : this specifies the mask for the field. This is used to mask and shift data to match the field. 
+    * **vals** : this is a list of possible values and their descriptions for the field. 
+
+> If a field is defined with a single bit mask, and no values, it is interpretted as a 'flag'. Flag fields have macros generated for setting, clearing, and checking them.
+
+* **configs** : Configs allow the user to define preset configs for common use cases. This will create a macro for setting up the registers
+
+```c
+/**
+ * @brief Sets device to update every second
+ * @param dev ptr to HTS221 device
+ */
+#define HTS_LOAD_CONFIG_AUTO_1HZ(dev) \
+hts_write_reg( (dev), &(dev)->mCtrl2, 0x80);     /* BOOT: 1 */                    \
+MRT_DELAY_MS(20);                                /* Delay for CTRL2 */ \
+hts_write_reg( (dev), &(dev)->mCtrl1, 0x05);     /* ODR: 1HZ , BDU: 1 */          \
 ```
 
 ## Step 2: generate the code
